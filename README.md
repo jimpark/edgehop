@@ -47,8 +47,21 @@ open the settings again, or use its menu to turn switching off or quit.
 Settings are saved to `config.json` in `%APPDATA%\edgehop` on Windows and
 `~/Library/Application Support/edgehop` on macOS.
 
-To start edgehop at login, add `edgehop-tray` to the Windows Startup folder
-(`shell:startup`) or to Login Items on macOS.
+### Start at login
+
+Tick **Start edgehop when I log in** in the settings window. edgehop then
+starts in the tray each time you log in. Before turning it on, put the
+programs where they'll stay (for example, copy the release build out of
+`target`), because the login entry points at the copy you're running.
+If you move edgehop later, run the new copy once and it updates the entry.
+
+- **Windows:** a value named `edgehop` under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. It's listed in Task
+  Manager's Startup apps. Turning it off there shows here too, and ticking
+  the box here turns it back on.
+- **macOS:** a LaunchAgent at `~/Library/LaunchAgents/edgehop.tray.plist`.
+  It takes effect at your next login. macOS may show a "Background Items
+  Added" notice.
 
 ## How it works
 

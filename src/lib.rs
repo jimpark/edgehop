@@ -7,6 +7,7 @@
 //!   opens a console window.
 
 pub mod app;
+mod autostart;
 pub mod config;
 pub mod hidpp;
 mod instance;

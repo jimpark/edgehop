@@ -9,6 +9,7 @@ use eframe::egui;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+use crate::autostart;
 use crate::config::{Config, Edge, Rule};
 use crate::instance::{self, Acquired};
 use crate::watcher::{self, Shared};
@@ -68,6 +69,9 @@ struct App {
     tray: Option<TrayIcon>,
     enabled_item: CheckMenuItem,
     commands: Receiver<TrayCommand>,
+    /// Read from the OS, which is the only record of this setting.
+    start_at_login: bool,
+    autostart_error: Option<String>,
 }
 
 impl App {
@@ -134,6 +138,10 @@ impl App {
             .with_menu_on_left_click(false)
             .build()?;
 
+        // If this program moved since starting at login was turned on, point
+        // the login entry here.
+        let autostart_error = autostart::refresh().err().map(|e| format!("{e:#}"));
+
         Ok(App {
             shared,
             saved: config.clone(),
@@ -142,6 +150,8 @@ impl App {
             tray: Some(tray),
             enabled_item,
             commands,
+            start_at_login: autostart::is_enabled().unwrap_or(false),
+            autostart_error,
         })
     }
 
@@ -167,6 +177,11 @@ impl eframe::App for App {
         for command in commands {
             match command {
                 TrayCommand::Show => {
+                    // It may have been changed in Task Manager or System
+                    // Settings since we last looked.
+                    if let Ok(on) = autostart::is_enabled() {
+                        self.start_at_login = on;
+                    }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -216,6 +231,25 @@ impl App {
             &mut self.config.enabled,
             "Switch computers when the cursor reaches a screen edge",
         );
+        let mut start_at_login = self.start_at_login;
+        if ui
+            .checkbox(&mut start_at_login, "Start edgehop when I log in")
+            .changed()
+        {
+            match autostart::set_enabled(start_at_login) {
+                Ok(()) => {
+                    self.start_at_login = start_at_login;
+                    self.autostart_error = None;
+                }
+                Err(e) => self.autostart_error = Some(format!("{e:#}")),
+            }
+        }
+        if let Some(e) = &self.autostart_error {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("Can't change starting at login: {e}"),
+            );
+        }
 
         ui.add_space(8.0);
         ui.separator();
