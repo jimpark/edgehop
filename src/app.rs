@@ -10,6 +10,7 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuIt
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::config::{Config, Edge, Rule};
+use crate::instance::{self, Acquired};
 use crate::watcher::{self, Shared};
 
 enum TrayCommand {
@@ -21,7 +22,24 @@ enum TrayCommand {
 /// Run the tray app. The settings window opens at startup if
 /// `show_settings` is set or there are no saved settings yet; otherwise
 /// edgehop starts in the tray.
+///
+/// If the tray app is already running, this returns at once, after asking
+/// the running app to open its settings window if `show_settings` is set.
 pub fn run(show_settings: bool) -> Result<()> {
+    // Hold the lock until run_native returns, i.e. for the life of the app.
+    let _lock = match instance::acquire()? {
+        Acquired::First(lock) => lock,
+        Acquired::AlreadyRunning => {
+            if show_settings {
+                instance::request_show()?;
+                eprintln!("edgehop is already running; opened its settings window.");
+            } else {
+                eprintln!("edgehop is already running.");
+            }
+            return Ok(());
+        }
+    };
+
     let (config, existed) = Config::load();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -141,7 +159,12 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        while let Ok(command) = self.commands.try_recv() {
+        let mut commands: Vec<TrayCommand> = self.commands.try_iter().collect();
+        // Another launch of edgehop asked for the settings window.
+        if self.shared.show_requested.swap(false, Ordering::Relaxed) {
+            commands.push(TrayCommand::Show);
+        }
+        for command in commands {
             match command {
                 TrayCommand::Show => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));

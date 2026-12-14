@@ -68,4 +68,8 @@ To start edgehop at login, add `edgehop-tray` to the Windows Startup folder
 
 - On macOS, edgehop may need Input Monitoring permission
   (System Settings → Privacy & Security) to talk to the keyboard.
-- Only one copy of the tray app should run on each computer.
+- Only one tray app runs per user. Starting another (for example, running
+  `edgehop` again) opens the running app's settings window instead. The lock
+  is `tray.lock` in `%LOCALAPPDATA%\edgehop` on Windows and
+  `~/Library/Application Support/edgehop` on macOS. The OS releases it when
+  the app exits, even after a crash.

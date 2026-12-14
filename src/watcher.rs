@@ -13,9 +13,11 @@ use hidapi::HidApi;
 
 use crate::config::{Config, Rule};
 use crate::hidpp::{self, Device, Kind};
-use crate::platform;
+use crate::{instance, platform};
 
 const TICK: Duration = Duration::from_millis(15);
+/// How often to look for a settings-window request from another launch.
+const SHOW_REQUEST_POLL: Duration = Duration::from_millis(500);
 /// With no devices found (for example, they're on another computer), look
 /// again this often.
 const EMPTY_RESCAN: Duration = Duration::from_secs(30);
@@ -39,6 +41,8 @@ pub struct Shared {
     pub config: Mutex<Config>,
     pub status: Mutex<Status>,
     pub rescan: AtomicBool,
+    /// Set when another launch of edgehop asked for the settings window.
+    pub show_requested: AtomicBool,
 }
 
 impl Shared {
@@ -47,6 +51,7 @@ impl Shared {
             config: Mutex::new(config),
             status: Mutex::new(Status::default()),
             rescan: AtomicBool::new(true),
+            show_requested: AtomicBool::new(false),
         }
     }
 
@@ -105,8 +110,17 @@ struct Watcher {
 
 impl Watcher {
     fn run(mut self) {
+        let mut last_show_poll = Instant::now();
         loop {
             thread::sleep(TICK);
+
+            if last_show_poll.elapsed() >= SHOW_REQUEST_POLL {
+                last_show_poll = Instant::now();
+                if instance::take_show_request() {
+                    self.shared.show_requested.store(true, Ordering::Relaxed);
+                    (self.notify)();
+                }
+            }
 
             let rescan_due = self.last_scan.is_none_or(|t| {
                 self.devices.is_empty() && t.elapsed() >= EMPTY_RESCAN

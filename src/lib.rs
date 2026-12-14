@@ -9,5 +9,6 @@
 pub mod app;
 pub mod config;
 pub mod hidpp;
+mod instance;
 mod platform;
 mod watcher;

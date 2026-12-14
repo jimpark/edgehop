@@ -62,6 +62,8 @@ fn main() -> Result<()> {
 }
 
 /// Start edgehop-tray, which is installed next to this program, and return.
+/// If it's already running, the new copy opens the running one's settings
+/// window and exits.
 fn start_tray() -> Result<()> {
     let exe = std::env::current_exe()?.with_file_name(format!(
         "edgehop-tray{}",
@@ -71,7 +73,7 @@ fn start_tray() -> Result<()> {
         .arg("--settings")
         .spawn()
         .with_context(|| format!("starting {}", exe.display()))?;
-    println!("Started the edgehop tray app.");
+    println!("Opening edgehop.");
     Ok(())
 }
 
