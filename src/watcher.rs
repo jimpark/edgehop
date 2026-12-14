@@ -33,6 +33,10 @@ pub struct DeviceSummary {
 #[derive(Default, Clone)]
 pub struct Status {
     pub devices: Vec<DeviceSummary>,
+    /// The Easy-Switch channel that leads to this computer. Learned when a
+    /// scan reaches a device (it can only answer while connected here), and
+    /// kept when a switch moves the devices elsewhere.
+    pub this_channel: Option<u8>,
     pub scanning: bool,
     pub message: String,
 }
@@ -179,9 +183,12 @@ impl Watcher {
                 kind: d.kind,
                 channel: d.host_info().ok().map(|h| h.current),
             })
-            .collect();
+            .collect::<Vec<_>>();
         {
             let mut status = self.shared.status.lock().unwrap();
+            if let Some(c) = summaries.iter().find_map(|d| d.channel) {
+                status.this_channel = Some(c);
+            }
             status.devices = summaries;
             status.scanning = false;
         }

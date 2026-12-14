@@ -274,9 +274,9 @@ impl App {
                 self.shared.rescan.store(true, Ordering::Relaxed);
             }
         });
-        // Devices on this computer all report the channel they're connected
-        // to here, so any of them tells us which computer this is.
-        let this_channel = status.devices.iter().find_map(|d| d.channel);
+        // Not the devices' current channel: after a switch they report the
+        // other computer's.
+        let this_channel = status.this_channel;
         if status.devices.is_empty() && !status.scanning {
             ui.weak("No Logitech devices found. Move the mouse or press a key, then Rescan.");
         }
