@@ -1,0 +1,385 @@
+//! Tray icon and settings window.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use anyhow::{Result, anyhow};
+use eframe::egui;
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+use crate::config::{Config, Edge, Rule};
+use crate::watcher::{self, Shared};
+
+enum TrayCommand {
+    Show,
+    ToggleEnabled,
+    Quit,
+}
+
+/// Run the tray app. The settings window opens at startup if
+/// `show_settings` is set or there are no saved settings yet; otherwise
+/// edgehop starts in the tray.
+pub fn run(show_settings: bool) -> Result<()> {
+    let (config, existed) = Config::load();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("edgehop")
+            // Tall enough for the computers, devices and one rule without
+            // scrolling.
+            .with_inner_size([600.0, 640.0])
+            .with_min_inner_size([380.0, 300.0])
+            .with_visible(show_settings || !existed),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "edgehop",
+        options,
+        Box::new(move |cc| Ok(Box::new(App::new(cc, config)?))),
+    )
+    .map_err(|e| anyhow!("{e}"))
+}
+
+struct App {
+    shared: Arc<Shared>,
+    /// The config being edited; copied to `shared` and saved when it changes.
+    config: Config,
+    saved: Config,
+    save_error: Option<String>,
+    tray: Option<TrayIcon>,
+    enabled_item: CheckMenuItem,
+    commands: Receiver<TrayCommand>,
+}
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>, config: Config) -> Result<Self> {
+        let shared = Arc::new(Shared::new(config.clone()));
+
+        // Start the watcher only now: on Windows the event loop has made the
+        // process DPI-aware, so cursor and screen coordinates agree.
+        let ctx = cc.egui_ctx.clone();
+        watcher::spawn(Arc::clone(&shared), move || ctx.request_repaint());
+
+        let settings_item = MenuItem::new("Settings…", true, None);
+        let enabled_item = CheckMenuItem::new("Enabled", true, config.enabled, None);
+        let quit_item = MenuItem::new("Quit edgehop", true, None);
+        let menu = Menu::new();
+        menu.append_items(&[
+            &settings_item,
+            &enabled_item,
+            &PredefinedMenuItem::separator(),
+            &quit_item,
+        ])?;
+
+        // Tray events arrive on the event-loop thread, possibly while the
+        // window is hidden. Queue them and wake `App::logic`, which still runs
+        // while hidden.
+        let (tx, commands) = channel();
+        let (settings_id, enabled_id, quit_id) = (
+            settings_item.id().clone(),
+            enabled_item.id().clone(),
+            quit_item.id().clone(),
+        );
+        let menu_tx: Sender<TrayCommand> = tx.clone();
+        let ctx = cc.egui_ctx.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            let command = if event.id == settings_id {
+                TrayCommand::Show
+            } else if event.id == enabled_id {
+                TrayCommand::ToggleEnabled
+            } else if event.id == quit_id {
+                TrayCommand::Quit
+            } else {
+                return;
+            };
+            let _ = menu_tx.send(command);
+            ctx.request_repaint();
+        })));
+        let ctx = cc.egui_ctx.clone();
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = tx.send(TrayCommand::Show);
+                ctx.request_repaint();
+            }
+        }));
+
+        let tray = TrayIconBuilder::new()
+            .with_tooltip("edgehop")
+            .with_icon(tray_icon_image())
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .build()?;
+
+        Ok(App {
+            shared,
+            saved: config.clone(),
+            config,
+            save_error: None,
+            tray: Some(tray),
+            enabled_item,
+            commands,
+        })
+    }
+
+    /// Push edits to the watcher and to disk.
+    fn sync_config(&mut self) {
+        if self.config == self.saved {
+            return;
+        }
+        *self.shared.config.lock().unwrap() = self.config.clone();
+        self.enabled_item.set_checked(self.config.enabled);
+        self.save_error = self.config.save().err().map(|e| format!("{e:#}"));
+        self.saved = self.config.clone();
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        while let Ok(command) = self.commands.try_recv() {
+            match command {
+                TrayCommand::Show => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                TrayCommand::ToggleEnabled => self.config.enabled = !self.config.enabled,
+                TrayCommand::Quit => {
+                    self.sync_config();
+                    // Remove the icon now; exiting without this can leave a
+                    // dead icon in the Windows tray until hovered.
+                    self.tray.take();
+                    std::process::exit(0);
+                }
+            }
+        }
+
+        // Closing the window hides it; edgehop keeps running in the tray.
+        if ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+
+        self.sync_config();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let status = self.shared.status.lock().unwrap().clone();
+        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+            // Fill the window in both directions instead of shrinking to the
+            // content, so the scroll bar sits at the window edge and the
+            // content reflows when the window is resized.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    // Reflow when narrow, but don't stretch fields and rule
+                    // cards across a maximized window.
+                    ui.set_max_width(ui.available_width().min(720.0));
+                    self.settings_ui(ui, &status);
+                });
+        });
+        self.sync_config();
+    }
+}
+
+impl App {
+    fn settings_ui(&mut self, ui: &mut egui::Ui, status: &watcher::Status) {
+        ui.checkbox(
+            &mut self.config.enabled,
+            "Switch computers when the cursor reaches a screen edge",
+        );
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.strong("Computers");
+        ui.weak("Name each Easy-Switch channel (the 1, 2, 3 buttons on your devices).");
+        for (i, name) in self.config.computers.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(format!("Channel {}", i + 1));
+                // Stretch with the window.
+                ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
+            });
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong("Devices");
+            if status.scanning {
+                ui.spinner();
+                ui.weak("Scanning…");
+            } else if ui.small_button("Rescan").clicked() {
+                self.shared.rescan.store(true, Ordering::Relaxed);
+            }
+        });
+        // Devices on this computer all report the channel they're connected
+        // to here, so any of them tells us which computer this is.
+        let this_channel = status.devices.iter().find_map(|d| d.channel);
+        if status.devices.is_empty() && !status.scanning {
+            ui.weak("No Logitech devices found. Move the mouse or press a key, then Rescan.");
+        }
+        for d in &status.devices {
+            let channel = match d.channel {
+                Some(c) => format!("channel {c}"),
+                None => "no Easy-Switch".to_string(),
+            };
+            ui.add(egui::Label::new(format!("{}  ·  {}  ·  {}", d.name, d.kind, channel)).wrap());
+        }
+        if let Some(c) = this_channel {
+            ui.weak(format!(
+                "This computer is {} (channel {c}).",
+                self.config.computer_name(c)
+            ));
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.strong("Rules");
+
+        // Offer every device we've seen, plus any a rule names that isn't
+        // connected right now.
+        let mut known: Vec<String> = status
+            .devices
+            .iter()
+            .filter(|d| d.channel.is_some())
+            .map(|d| d.name.clone())
+            .collect();
+        for rule in &self.config.rules {
+            for name in &rule.devices {
+                if !known.contains(name) {
+                    known.push(name.clone());
+                }
+            }
+        }
+
+        let computers: Vec<String> = (1..=3).map(|c| self.config.computer_name(c)).collect();
+        let mut remove = None;
+        for (i, rule) in self.config.rules.iter_mut().enumerate() {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                // Span the window. Inside the frame, available width already
+                // excludes the frame's margin, so this doesn't grow each frame.
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.strong(format!("Rule {}", i + 1));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                });
+                // Wrapped rows: on a narrow window the sentence continues on
+                // the next line instead of being cut off.
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("When the cursor stays at the");
+                    egui::ComboBox::from_id_salt(("edge", i))
+                        .selected_text(rule.edge.label())
+                        .width(80.0)
+                        .show_ui(ui, |ui| {
+                            for edge in Edge::ALL {
+                                ui.selectable_value(&mut rule.edge, edge, edge.label());
+                            }
+                        });
+                    ui.label("edge for");
+                    ui.add(
+                        egui::DragValue::new(&mut rule.dwell_ms)
+                            .range(0..=5000)
+                            .speed(10)
+                            .suffix(" ms"),
+                    );
+                    ui.label("switch to");
+                    egui::ComboBox::from_id_salt(("computer", i))
+                        .selected_text(&computers[rule.channel as usize - 1])
+                        .show_ui(ui, |ui| {
+                            for (c, name) in (1u8..).zip(&computers) {
+                                ui.selectable_value(&mut rule.channel, c, name);
+                            }
+                        });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Devices:");
+                    for name in &known {
+                        let mut on = rule.devices.contains(name);
+                        let connected = status.devices.iter().any(|d| &d.name == name);
+                        let label = if connected {
+                            name.clone()
+                        } else {
+                            format!("{name} (not connected)")
+                        };
+                        if ui.checkbox(&mut on, label).changed() {
+                            if on {
+                                rule.devices.push(name.clone());
+                            } else {
+                                rule.devices.retain(|n| n != name);
+                            }
+                        }
+                    }
+                });
+                let warn = ui.visuals().warn_fg_color;
+                if rule.devices.is_empty() {
+                    ui.colored_label(warn, "Select at least one device.");
+                }
+                if this_channel == Some(rule.channel) {
+                    ui.colored_label(warn, "That's this computer, so this rule does nothing.");
+                }
+            });
+        }
+        if let Some(i) = remove {
+            self.config.rules.remove(i);
+        }
+        if ui.button("Add rule").clicked() {
+            let channel = match this_channel {
+                Some(2) => 1,
+                _ => 2,
+            };
+            self.config.rules.push(Rule {
+                channel,
+                devices: known.clone(),
+                ..Rule::default()
+            });
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        if !status.message.is_empty() {
+            ui.label(&status.message);
+        }
+        if let Some(e) = &self.save_error {
+            ui.colored_label(ui.visuals().error_fg_color, format!("Can't save settings: {e}"));
+        }
+        if let Some(path) = Config::path() {
+            ui.weak(format!("Settings file: {}", path.display()));
+        }
+    }
+}
+
+/// A 32×32 blue rounded square with a white arrow, drawn in code so there's
+/// no image file to ship.
+fn tray_icon_image() -> Icon {
+    const N: usize = 32;
+    let mut rgba = vec![0u8; N * N * 4];
+    for y in 0..N {
+        for x in 0..N {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            // Rounded square from 1 to 31 with radius 7.
+            let dx = (8.0 - fx).max(fx - 24.0).max(0.0);
+            let dy = (8.0 - fy).max(fy - 24.0).max(0.0);
+            if dx * dx + dy * dy > 49.0 {
+                continue;
+            }
+            let shaft = (13.0..19.0).contains(&fy) && (7.0..17.0).contains(&fx);
+            let head = (16.0..25.0).contains(&fx) && (fy - 16.0).abs() < 25.0 - fx;
+            let px = &mut rgba[(y * N + x) * 4..][..4];
+            px.copy_from_slice(if shaft || head {
+                &[255, 255, 255, 255]
+            } else {
+                &[0x2F, 0x6F, 0xEB, 255]
+            });
+        }
+    }
+    Icon::from_rgba(rgba, N as u32, N as u32).expect("valid icon size")
+}
