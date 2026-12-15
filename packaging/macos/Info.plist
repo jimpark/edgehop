@@ -13,6 +13,8 @@
 	     settings window. -->
 	<key>CFBundleExecutable</key>
 	<string>edgehop</string>
+	<key>CFBundleIconFile</key>
+	<string>edgehop</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>

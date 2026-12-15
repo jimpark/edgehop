@@ -39,6 +39,23 @@ fmt:
 setup:
     rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
+# Redraw packaging/macos/edgehop.icns from make_icon.py.
+[macos]
+icon:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    python3 -I packaging/macos/make_icon.py "$work/icon.png"
+    set="$work/edgehop.iconset"
+    mkdir "$set"
+    for size in 16 32 128 256 512; do
+        sips -z $size $size "$work/icon.png" --out "$set/icon_${size}x${size}.png" >/dev/null
+        sips -z $((size * 2)) $((size * 2)) "$work/icon.png" --out "$set/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$set" -o packaging/macos/edgehop.icns
+    echo "Wrote packaging/macos/edgehop.icns"
+
 # Build edgehop.app for one architecture: arm64 (Apple silicon) or x64 (Intel).
 [macos]
 bundle arch=(if arch() == "x86_64" { "x64" } else { "arm64" }):
@@ -52,7 +69,8 @@ bundle arch=(if arch() == "x86_64" { "x64" } else { "arm64" }):
     cargo build --release --locked --target "$triple"
     app="{{ dist }}/{{ arch }}/edgehop.app"
     rm -rf "$app"
-    mkdir -p "$app/Contents/MacOS"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp packaging/macos/edgehop.icns "$app/Contents/Resources/"
     cp "target/$triple/release/edgehop" "target/$triple/release/edgehop-tray" "$app/Contents/MacOS/"
     cp packaging/macos/Info.plist "$app/Contents/Info.plist"
     plutil -replace CFBundleShortVersionString -string "{{ version }}" "$app/Contents/Info.plist"
