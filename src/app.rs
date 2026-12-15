@@ -42,14 +42,25 @@ pub fn run(show_settings: bool) -> Result<()> {
     };
 
     let (config, existed) = Config::load();
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("edgehop")
+        // Tall enough for the computers, devices and one rule without
+        // scrolling.
+        .with_inner_size([600.0, 640.0])
+        .with_min_inner_size([380.0, 300.0])
+        .with_visible(show_settings || !existed);
+    // The title bar and taskbar icon. On macOS the app bundle's icon is used.
+    #[cfg(windows)]
+    let viewport = {
+        const N: usize = 256;
+        viewport.with_icon(Arc::new(egui::IconData {
+            rgba: icon_rgba(N, 4),
+            width: N as u32,
+            height: N as u32,
+        }))
+    };
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("edgehop")
-            // Tall enough for the computers, devices and one rule without
-            // scrolling.
-            .with_inner_size([600.0, 640.0])
-            .with_min_inner_size([380.0, 300.0])
-            .with_visible(show_settings || !existed),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -414,29 +425,54 @@ impl App {
     }
 }
 
-/// A 32×32 blue rounded square with a white arrow, drawn in code so there's
-/// no image file to ship.
-fn tray_icon_image() -> Icon {
-    const N: usize = 32;
-    let mut rgba = vec![0u8; N * N * 4];
-    for y in 0..N {
-        for x in 0..N {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Rounded square from 1 to 31 with radius 7.
-            let dx = (8.0 - fx).max(fx - 24.0).max(0.0);
-            let dy = (8.0 - fy).max(fy - 24.0).max(0.0);
-            if dx * dx + dy * dy > 49.0 {
-                continue;
+/// The edgehop icon as `size`×`size` RGBA: a blue rounded square with a white
+/// arrow, drawn in code so there's no image file to ship. `samples` per axis
+/// smooth the edges; 1 gives crisp pixels at the 32×32 it's designed for.
+/// packaging/make_icon.py draws the same icon for the app bundle and installer.
+fn icon_rgba(size: usize, samples: usize) -> Vec<u8> {
+    const BLUE: [u32; 3] = [0x2F, 0x6F, 0xEB];
+    const WHITE: [u32; 3] = [255, 255, 255];
+    // Coordinates on the 32-unit grid the icon is designed on.
+    let color = |gx: f32, gy: f32| {
+        // Rounded square from 1 to 31 with radius 7.
+        let dx = (8.0 - gx).max(gx - 24.0).max(0.0);
+        let dy = (8.0 - gy).max(gy - 24.0).max(0.0);
+        if dx * dx + dy * dy > 49.0 {
+            return None;
+        }
+        let shaft = (13.0..19.0).contains(&gy) && (7.0..17.0).contains(&gx);
+        let head = (16.0..25.0).contains(&gx) && (gy - 16.0).abs() < 25.0 - gx;
+        Some(if shaft || head { WHITE } else { BLUE })
+    };
+    let scale = 32.0 / size as f32;
+    let mut rgba = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let (mut sum, mut hits) = ([0u32; 3], 0u32);
+            for sy in 0..samples {
+                for sx in 0..samples {
+                    let gx = (x as f32 + (sx as f32 + 0.5) / samples as f32) * scale;
+                    let gy = (y as f32 + (sy as f32 + 0.5) / samples as f32) * scale;
+                    if let Some(c) = color(gx, gy) {
+                        sum.iter_mut().zip(c).for_each(|(s, c)| *s += c);
+                        hits += 1;
+                    }
+                }
             }
-            let shaft = (13.0..19.0).contains(&fy) && (7.0..17.0).contains(&fx);
-            let head = (16.0..25.0).contains(&fx) && (fy - 16.0).abs() < 25.0 - fx;
-            let px = &mut rgba[(y * N + x) * 4..][..4];
-            px.copy_from_slice(if shaft || head {
-                &[255, 255, 255, 255]
-            } else {
-                &[0x2F, 0x6F, 0xEB, 255]
-            });
+            if hits > 0 {
+                let px = &mut rgba[(y * size + x) * 4..][..4];
+                px[..3]
+                    .iter_mut()
+                    .zip(sum)
+                    .for_each(|(p, s)| *p = (s / hits) as u8);
+                px[3] = (255 * hits / (samples * samples) as u32) as u8;
+            }
         }
     }
-    Icon::from_rgba(rgba, N as u32, N as u32).expect("valid icon size")
+    rgba
+}
+
+fn tray_icon_image() -> Icon {
+    const N: usize = 32;
+    Icon::from_rgba(icon_rgba(N, 1), N as u32, N as u32).expect("valid icon size")
 }
