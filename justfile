@@ -39,14 +39,14 @@ fmt:
 setup:
     rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-# Redraw packaging/macos/edgehop.icns from make_icon.py.
+# Redraw the app icons from packaging/make_icon.py: edgehop.icns for macOS and edgehop.ico for Windows.
 [macos]
 icon:
     #!/usr/bin/env bash
     set -euo pipefail
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
-    python3 -I packaging/macos/make_icon.py "$work/icon.png"
+    python3 -I packaging/make_icon.py png "$work/icon.png"
     set="$work/edgehop.iconset"
     mkdir "$set"
     for size in 16 32 128 256 512; do
@@ -54,7 +54,8 @@ icon:
         sips -z $((size * 2)) $((size * 2)) "$work/icon.png" --out "$set/icon_${size}x${size}@2x.png" >/dev/null
     done
     iconutil -c icns "$set" -o packaging/macos/edgehop.icns
-    echo "Wrote packaging/macos/edgehop.icns"
+    python3 -I packaging/make_icon.py ico packaging/windows/edgehop.ico
+    echo "Wrote packaging/macos/edgehop.icns and packaging/windows/edgehop.ico"
 
 # Build edgehop.app for one architecture: arm64 (Apple silicon) or x64 (Intel).
 [macos]

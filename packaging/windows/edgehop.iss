@@ -36,7 +36,8 @@ DefaultGroupName=edgehop
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile={#RootDir}\LICENSE
-UninstallDisplayIcon={app}\edgehop-tray.exe
+SetupIconFile={#RootDir}\packaging\windows\edgehop.ico
+UninstallDisplayIcon={app}\edgehop.ico
 UninstallDisplayName=edgehop
 ; Closes a running tray app before replacing its files.
 CloseApplications=yes
@@ -58,9 +59,11 @@ Source: "{#BinDir}\edgehop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\edgehop-tray.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RootDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RootDir}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+; The programs have no icon of their own, so the shortcut and the Apps list use this.
+Source: "{#RootDir}\packaging\windows\edgehop.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\edgehop"; Filename: "{app}\edgehop-tray.exe"; Parameters: "--settings"; Comment: "Switch Logitech devices at a screen edge"
+Name: "{autoprograms}\edgehop"; Filename: "{app}\edgehop-tray.exe"; Parameters: "--settings"; IconFilename: "{app}\edgehop.ico"; Comment: "Switch Logitech devices at a screen edge"
 
 [Registry]
 ; The app writes these when "Start edgehop when I log in" is ticked. Remove
