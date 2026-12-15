@@ -11,6 +11,17 @@ edgehop works on networks where Logitech Flow can't find the other computer.
 Tested with an MX Keys keyboard and an M720 Triathlon mouse on a Unifying
 receiver. Other HID++ 2.0 devices with Easy-Switch should work too.
 
+## Install
+
+Download edgehop from the
+[releases page](https://github.com/jimpark/edgehop/releases).
+
+- **macOS:** unzip `edgehop-v<version>-macos-arm64.zip` (Apple silicon) or
+  `edgehop-v<version>-macos-x64.zip` (Intel) and move `edgehop.app` to
+  Applications. The app is signed with a Developer ID and notarized by Apple,
+  so it opens without a malware warning.
+- **Windows:** run `edgehop-v<version>-windows-x64-setup.exe`.
+
 ## Build
 
 ```sh
@@ -40,9 +51,22 @@ just check             # lint and test
 On a Mac, `just bundle` builds `edgehop.app` in `target/dist/<arch>`, for this
 Mac's architecture or the one you name (`just bundle x64`). Run `just setup`
 once first to install both macOS Rust targets. The app opens the settings
-window, has no Dock icon, and has App Nap turned off. `just package-mac` zips
-the app for Apple silicon and Intel, and `just upload-mac` uploads the zips to
-the existing GitHub release for the version in `Cargo.toml`.
+window, has no Dock icon, and has App Nap turned off.
+
+`just bundle` signs the app with the "Developer ID Application"
+certificate in your keychain. Set `EDGEHOP_SIGN_ID` to choose another, or to
+`-` for an ad hoc signature, which other Macs reject. `just notarize` builds
+the app, submits it to Apple and staples the ticket. It reads the notary
+credentials from the `edgehop-notary` keychain profile (set
+`EDGEHOP_NOTARY_PROFILE` to use another), which you create once with:
+
+```sh
+xcrun notarytool store-credentials edgehop-notary --apple-id <Apple ID> --team-id <team ID>
+```
+
+`just package-mac` notarizes the app for Apple silicon and Intel and zips
+each, and `just upload-mac` uploads the zips to the existing GitHub release
+for the version in `Cargo.toml`.
 
 On Windows, `just package-win` builds the installer
 `target/dist/edgehop-v<version>-windows-x64-setup.exe` and its checksum with
