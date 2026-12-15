@@ -44,6 +44,15 @@ window, has no Dock icon, and has App Nap turned off. `just package-mac` zips
 the app for Apple silicon and Intel, and `just upload-mac` uploads the zips to
 the existing GitHub release for the version in `Cargo.toml`.
 
+On Windows, `just package-win` builds the installer
+`target/dist/edgehop-v<version>-windows-x64-setup.exe` and its checksum with
+[Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`). `just upload-win` uploads both to the
+existing GitHub release. The installer needs no admin rights: it installs
+for the current user in `%LOCALAPPDATA%\Programs\edgehop`, adds a Start menu
+entry, and can add the `edgehop` command to PATH. Uninstalling also removes
+the start-at-login entry, but keeps your settings.
+
 ## Use
 
 ```sh

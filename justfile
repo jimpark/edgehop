@@ -1,6 +1,7 @@
 # Run `just` to list the recipes.
 
-version := `sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1`
+# Read here, not with a shell command, so it works on Windows too.
+version := replace_regex(read("Cargo.toml"), '(?s)^.*?\nversion = "([^"]+)".*$', '$1')
 dist := "target/dist"
 
 set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
@@ -85,6 +86,41 @@ package-mac: (bundle "arm64") (bundle "x64")
 [macos]
 upload-mac: package-mac
     gh release upload "v{{ version }}" {{ dist }}/edgehop-v{{ version }}-macos-*.zip {{ dist }}/edgehop-v{{ version }}-macos-*.zip.sha256
+
+# Build the Windows installer with Inno Setup and write its checksum.
+[windows]
+[script("powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")]
+[extension(".ps1")]
+package-win:
+    $ErrorActionPreference = 'Stop'
+    # An explicit target builds into its own folder, so a copy running from
+    # target\release doesn't block the build.
+    cargo build --release --locked --target x86_64-pc-windows-msvc
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    # Inno Setup's compiler: $env:ISCC, then PATH, then the usual install folders.
+    $iscc = @(
+        $env:ISCC
+        (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $iscc) { throw 'ISCC.exe not found. Install Inno Setup 6 (winget install JRSoftware.InnoSetup) or set $env:ISCC.' }
+    $root = (Get-Location).Path
+    $dist = Join-Path $root '{{ dist }}'
+    New-Item -ItemType Directory -Force $dist | Out-Null
+    & $iscc /Q "/DAppVersion={{ version }}" "/DBinDir=$root\target\x86_64-pc-windows-msvc\release" "/DRootDir=$root" "/O$dist" packaging\windows\edgehop.iss
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $name = 'edgehop-v{{ version }}-windows-x64-setup.exe'
+    $hash = (Get-FileHash -Algorithm SHA256 (Join-Path $dist $name)).Hash.ToLower()
+    # The same format as shasum, so `sha256sum -c` checks it.
+    [IO.File]::WriteAllText((Join-Path $dist "$name.sha256"), "$hash  $name`n")
+    Write-Output "Packaged {{ dist }}/$name"
+
+# Upload the Windows installer to the GitHub release for this version. The release must exist.
+[windows]
+upload-win: package-win
+    gh release upload "v{{ version }}" {{ dist }}/edgehop-v{{ version }}-windows-x64-setup.exe {{ dist }}/edgehop-v{{ version }}-windows-x64-setup.exe.sha256
 
 # Delete build output.
 clean:
