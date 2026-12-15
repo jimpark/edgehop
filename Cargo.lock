@@ -864,6 +864,7 @@ dependencies = [
  "dirs",
  "eframe",
  "hidapi",
+ "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
  "tray-icon",

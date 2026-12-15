@@ -87,6 +87,27 @@ pub fn cursor_and_desktop() -> Option<((f64, f64), Desktop)> {
     Some(((p.x, p.y), desktop?))
 }
 
+/// Keep macOS from slowing edgehop while its window is closed or covered.
+///
+/// App Nap throttles the timers of apps with no visible window, so the
+/// watcher's 15 ms poll could stretch to seconds and miss the cursor at an
+/// edge. An app bundle can turn App Nap off in Info.plist, but a program run
+/// from Terminal has no Info.plist, so ask at run time. Idle sleep stays
+/// allowed. The activity lasts until the process exits.
+#[cfg(target_os = "macos")]
+pub fn prevent_app_nap() {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+
+    let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+        &NSString::from_str("Watching for the cursor at a screen edge"),
+    );
+    std::mem::forget(activity);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn prevent_app_nap() {}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn cursor_and_desktop() -> Option<((f64, f64), Desktop)> {
     None

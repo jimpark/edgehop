@@ -66,6 +66,7 @@ impl Shared {
 
 /// Start the watcher. `notify` is called whenever the status changes.
 pub fn spawn(shared: Arc<Shared>, notify: impl Fn() + Send + 'static) {
+    platform::prevent_app_nap();
     thread::spawn(move || {
         let api = match HidApi::new() {
             Ok(api) => api,
