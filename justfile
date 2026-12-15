@@ -4,6 +4,12 @@
 version := replace_regex(read("Cargo.toml"), '(?s)^.*?\nversion = "([^"]+)".*$', '$1')
 dist := "target/dist"
 
+# macOS signing. Set EDGEHOP_SIGN_ID=- for an ad hoc signature, which
+# Gatekeeper rejects on other Macs. The notary profile is the name given to
+# `xcrun notarytool store-credentials`.
+sign_id := env("EDGEHOP_SIGN_ID", "Developer ID Application")
+notary_profile := env("EDGEHOP_NOTARY_PROFILE", "edgehop-notary")
+
 set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 
 # Builds don't embed the builder's home folder in panic messages.
@@ -76,15 +82,43 @@ bundle arch=(if arch() == "x86_64" { "x64" } else { "arm64" }):
     cp packaging/macos/Info.plist "$app/Contents/Info.plist"
     plutil -replace CFBundleShortVersionString -string "{{ version }}" "$app/Contents/Info.plist"
     plutil -replace CFBundleVersion -string "{{ version }}" "$app/Contents/Info.plist"
-    # Ad hoc: macOS requires a signature on Apple silicon. This isn't a
-    # Developer ID signature, so downloads still need approval.
-    codesign --force --deep --sign - "$app"
+    if [ "{{ sign_id }}" = "-" ]; then
+        codesign --force --deep --sign - "$app"
+    else
+        # Sign the programs before the bundle. Notarization requires the
+        # hardened runtime and a secure timestamp.
+        for exe in edgehop-tray edgehop; do
+            codesign --force --options runtime --timestamp --sign "{{ sign_id }}" "$app/Contents/MacOS/$exe"
+        done
+        codesign --force --options runtime --timestamp --sign "{{ sign_id }}" "$app"
+    fi
     codesign --verify --deep --strict "$app"
     echo "Built $app"
 
-# Build edgehop.app for both architectures and zip each with a checksum.
+# Build edgehop.app for one architecture, notarize it with Apple and staple the ticket.
 [macos]
-package-mac: (bundle "arm64") (bundle "x64")
+notarize arch=(if arch() == "x86_64" { "x64" } else { "arm64" }): (bundle arch)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    app="{{ dist }}/{{ arch }}/edgehop.app"
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$work/edgehop.zip"
+    xcrun notarytool submit "$work/edgehop.zip" --keychain-profile "{{ notary_profile }}" --wait --output-format json > "$work/result.json"
+    status="$(plutil -extract status raw "$work/result.json")"
+    if [ "$status" != "Accepted" ]; then
+        id="$(plutil -extract id raw "$work/result.json")"
+        echo "Notarization status: $status" >&2
+        xcrun notarytool log "$id" --keychain-profile "{{ notary_profile }}" >&2
+        exit 1
+    fi
+    xcrun stapler staple "$app"
+    spctl --assess --type exec --verbose=2 "$app"
+    echo "Notarized $app"
+
+# Build and notarize edgehop.app for both architectures and zip each with a checksum.
+[macos]
+package-mac: (notarize "arm64") (notarize "x64")
     #!/usr/bin/env bash
     set -euo pipefail
     for arch in arm64 x64; do
