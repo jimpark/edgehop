@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.jimpark.edgehop</string>
+	<key>CFBundleName</key>
+	<string>edgehop</string>
+	<key>CFBundleDisplayName</key>
+	<string>edgehop</string>
+	<!-- Opening the app runs the command line with no command: it starts the
+	     tray app with the settings window open, or opens the running app's
+	     settings window. -->
+	<key>CFBundleExecutable</key>
+	<string>edgehop</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<!-- Set from Cargo.toml by `just bundle`. -->
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<!-- Menu bar only: no Dock icon. -->
+	<key>LSUIElement</key>
+	<true/>
+	<!-- The watcher polls the cursor while no window is open. -->
+	<key>LSAppNapIsDisabled</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>

@@ -25,6 +25,25 @@ This builds two programs in `target/release`; keep them in the same folder:
 
 Build the macOS version on a Mac.
 
+### With just
+
+The [`justfile`](justfile) has recipes for the usual tasks. Run `just` to
+list them.
+
+```sh
+just build             # build both programs for this computer
+just run list          # run the command line
+just tray              # run the tray app, printing errors to this terminal
+just check             # lint and test
+```
+
+On a Mac, `just bundle` builds `edgehop.app` in `target/dist/<arch>`, for this
+Mac's architecture or the one you name (`just bundle x64`). Run `just setup`
+once first to install both macOS Rust targets. The app opens the settings
+window, has no Dock icon, and has App Nap turned off. `just package-mac` zips
+the app for Apple silicon and Intel, and `just upload-mac` uploads the zips to
+the existing GitHub release for the version in `Cargo.toml`.
+
 ## Use
 
 ```sh
